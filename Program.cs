@@ -1,18 +1,14 @@
 ﻿using Dapper;
 using Microsoft.Data.Sqlite;
+using PSQLiteWithDapper.Data;
+using PSQLiteWithDapper.Service;
 using Serilog;
 
 namespace PSQLiteWithDapper
 {
-    public record Product
-    {
-        public Int64 Id { get; set; }
-        public string? Name { get; set; }
-    }
-
     internal class Program
     {
-        static async Task Main(string[] args)
+        static async Task Main()
         {
             Log.Logger = new LoggerConfiguration()
               .MinimumLevel.Debug()
@@ -32,102 +28,111 @@ namespace PSQLiteWithDapper
             if (File.Exists(dbFilePath))
                 File.Delete(dbFilePath);
 
-            try
-            {
-                string connectionString = $"Data Source={dbFilePath}";
-                using (var connection = new SqliteConnection(connectionString))
-                {
-                    connection.Open();
+            ConnectionService.Initialize($"Data Source={dbFilePath}", Log.Logger);
 
-                    using var command = connection.CreateCommand();
-                    command.CommandText =
-                       @"
-                            CREATE TABLE products (
-                                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-                                name TEXT NOT NULL
-                            );
-                        ";
-                    command.ExecuteNonQuery();
-                }
+            IProductService? productService = new ProductService(Log.Logger);
 
-                var newProduct = new Product { Name = "Product 1" };
-                await InsertAsync(connectionString, newProduct);
-                Log.Information("Inserted product: {newProduct}", newProduct);
+            Log.Information("");
+            Log.Information("Adding products...");
+            await AddProducts(productService!);
+            await ShowAllProducts(productService!);
 
-                newProduct = new Product { Name = "Product 3" };
-                await InsertAsync(connectionString, newProduct);
-                Log.Information("Inserted product: {newProduct}", newProduct);
+            Log.Information("");
+            Log.Information("Editing products...");
+            await EditProduct(productService!);
+            await ShowAllProducts(productService!);
 
-                newProduct = new Product { Name = "Product 2" };
-                await InsertAsync(connectionString, newProduct);
-                Log.Information("Inserted product: {newProduct}", newProduct);
-
-                var result = await GetAvailableProductsAsync(connectionString);
-                if (result != null)
-                {
-                    foreach (var product in result)
-                    {
-                        Log.Information("Product: {Id} - {Name}", product.Id, product.Name);
-                    }
-                }
-
-                // Clean up
-                SqliteConnection.ClearAllPools();
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, ex.Message);
-            }
-
-            if (File.Exists(dbFilePath))
-                File.Delete(dbFilePath);
+            Log.Information("");
+            Log.Information("Deleting products...");
+            await DeleteProduct(productService!);
+            await ShowAllProducts(productService!);
         }
 
-        public static async Task InsertAsync(string connectionString, Product product)
+        private static async Task AddProducts(IProductService productService)
         {
-            await using var connection = new SqliteConnection(connectionString);
-            await connection.OpenAsync();
-
-            // Id в SQL не передаем — SQLite сгенерирует его автоматически и вернет через RETURNING
-            const string sql = """
-            INSERT INTO Products (Name)
-            VALUES (@Name)
-            RETURNING Id;
-            """;
-
-            int newId = await connection.ExecuteScalarAsync<int>(sql, product);
-            product?.Id = newId; // сразу записываем сгенерированный Id в объект
-
-            return;
+            if (productService == null)
+            {
+                Log.Error("Product service is not initialized.");
+                return;
+            }
+            var newProduct = new Product { Name = "Product 1" };
+            await productService.InsertAsync(newProduct);
+            Log.Information("Inserted product: {newProduct}", newProduct);
+            newProduct = new Product { Name = "Product 3" };
+            await productService.InsertAsync(newProduct);
+            Log.Information("Inserted product: {newProduct}", newProduct);
+            newProduct = new Product { Name = "Product 2" };
+            await productService.InsertAsync(newProduct);
+            Log.Information("Inserted product: {newProduct}", newProduct);
         }
 
-        private static async Task<List<Product>> GetAvailableProductsAsync(string connectionString)
+        private static async Task EditProduct(IProductService productService)
         {
-            try
+            if (productService == null)
             {
-                await using var connection = new SqliteConnection(connectionString);
-                await connection.OpenAsync();
-
-                const string sql = """
-            SELECT Id, Name
-            FROM Products
-            ORDER BY Name;
-            """;
-
-                // QueryAsync автоматически мапит каждую строку в экземпляр Product
-                IEnumerable<Product> items = await connection.QueryAsync<Product>(
-                    sql
-                );
-
-                await connection.CloseAsync();
-                connection.Dispose();
-
-                return items.AsList();
+                Log.Error("Product service is not initialized.");
+                return;
             }
-            catch (Exception ex)
+            var products = await productService.ListProductsAsync();
+            if (products != null && products.Count<Product>() > 1)
             {
-                Log.Error(ex, "Error while fetching products from database");
-                throw;
+                var originalProduct = products.ElementAt(1);
+                originalProduct.Name = "Updated Product Name";
+                await productService.UpdateAsync(originalProduct);
+                Log.Information("Updated product: {product}", originalProduct);
+            }
+            else
+            {
+                Log.Warning("No products available to edit.");
+            }
+        }
+
+        private static async Task DeleteProduct(IProductService productService)
+        {
+            if (productService == null)
+            {
+                Log.Error("Product service is not initialized.");
+                return;
+            }
+            var products = await productService.ListProductsAsync();
+            if (products != null && products.Count<Product>() > 1)
+            {
+                var productToDelete = products.ElementAt(1);
+                await productService.DeleteAsync(productToDelete);
+                Log.Information("Deleted product: {product}", productToDelete);
+            }
+            else
+            {
+                Log.Warning("No products available to delete.");
+            }
+        }
+
+        private static async Task<List<Product>> GetAvailableProducts(IProductService productService)
+        {
+            if (productService == null)
+            {
+                Log.Error("Product service is not initialized.");
+                return [];
+            }
+            var products = await productService.ListProductsAsync();
+            foreach (var product in products)
+            {
+                Log.Information("Product: {Id} - {Name}", product.Id, product.Name);
+            }
+            return products?.ToList() ?? [];
+        }
+
+        private static async Task ShowAllProducts(IProductService productService)
+        {
+            if (productService == null)
+            {
+                Log.Error("Product service is not initialized.");
+                return;
+            }
+            var products = await productService.ListProductsAsync();
+            foreach (var product in products)
+            {
+                Log.Information("Product: {Id} - {Name}", product.Id, product.Name);
             }
         }
     }
