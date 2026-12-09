@@ -49,5 +49,19 @@ namespace PSQLiteWithDapper.Service
                 }
             }
         }
+
+        public void CloseConnection()
+        {
+            lock (_lock)
+            {
+                if (Connection != null)
+                {
+                    SqliteConnection.ClearAllPools();
+                    Connection.Close();
+                    Connection.Dispose();
+                    log.Information("Connection closed.");
+                }
+            }
+        }
     }
 }

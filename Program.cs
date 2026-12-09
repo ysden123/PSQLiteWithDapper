@@ -46,6 +46,23 @@ namespace PSQLiteWithDapper
             Log.Information("Deleting products...");
             await DeleteProduct(productService!);
             await ShowAllProducts(productService!);
+
+            try
+            {
+                ConnectionService.Instance.CloseConnection();
+
+                if (File.Exists(dbFilePath))
+                    File.Delete(dbFilePath);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "An error occurred during execution.");
+            }
+            finally
+            {
+                Log.Information("Finished");
+                Log.CloseAndFlush();
+            }
         }
 
         private static async Task AddProducts(IProductService productService)
